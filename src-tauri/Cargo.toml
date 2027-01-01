@@ -1,6 +1,6 @@
 [package]
 name = "pixelart-controller"
-version = "0.1.0"
+version = "0.3.0"
 description = "Desktop application for controlling iPixel Color LED panels"
 authors = ["Vincent"]
 edition = "2021"

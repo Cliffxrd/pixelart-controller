@@ -30,11 +30,28 @@ python-backend/**/__pycache__/
 python-backend/dist/
 python-backend/build/
 python-backend/*.spec
+!python-backend/backend.spec
+.pytest_cache/
+
+# Offline binary assets (downloaded deterministically by scripts/bundle_offline_cache.py)
+python-backend/assets/fonts/unifont.otf
+python-backend/assets/emojis/*.png
+android-app/app/src/main/assets/fonts/unifont.otf
+android-app/app/src/main/assets/emojis/*.png
 
 # Tauri
 src-tauri/target/
 src-tauri/resources/backend*
 src-tauri/gen/
+
+# Android
+android-app/.gradle/
+android-app/build/
+android-app/app/build/
+android-app/local.properties
+android-app/keystore.properties
+*.jks
+*.keystore
 
 # Build artifacts
 *.dmg
@@ -42,6 +59,8 @@ src-tauri/gen/
 *.msi
 *.deb
 *.AppImage
+*.apk
+*.aab
 
 # Claude
 .claude/

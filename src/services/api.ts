@@ -1,6 +1,5 @@
 /**
- * API Client for LED Panel Control Backend
- * Handles all communication with the Python FastAPI backend
+ * API Client for PixelArt Controller Local FastAPI Backend
  */
 
 import type {
@@ -11,14 +10,25 @@ import type {
   BrightnessRequest,
   OrientationRequest,
   PixelData,
+  PixelUploadOptions,
   ClockSettings,
   RhythmSettings,
   RhythmSettings2,
   PowerRequest,
+  ResizeMethod,
   ApiResponse,
   WebSocketMessage,
-  PanelMode
+  PanelMode,
 } from '../types/led-panel';
+
+async function parseError(response: Response, fallback: string): Promise<string> {
+  try {
+    const data = await response.json();
+    return data.detail || fallback;
+  } catch {
+    return `${fallback} (${response.statusText})`;
+  }
+}
 
 class LEDPanelAPI {
   private baseUrl: string;
@@ -30,203 +40,286 @@ class LEDPanelAPI {
     this.baseUrl = baseUrl;
   }
 
-  /**
-   * Check if the backend is running
-   */
   async ping(): Promise<boolean> {
     try {
       const response = await fetch(`${this.baseUrl}/`);
       const data = await response.json();
       return data.status === 'ok';
-    } catch (error) {
-      console.error('Backend ping failed:', error);
+    } catch {
       return false;
     }
   }
 
-  /**
-   * Scan for BLE devices (iPixel Color panels)
-   */
   async scanDevices(): Promise<Device[]> {
     const response = await fetch(`${this.baseUrl}/devices/scan`);
     if (!response.ok) {
-      throw new Error(`Scan failed: ${response.statusText}`);
+      throw new Error(await parseError(response, 'Scan failed'));
     }
     return response.json();
   }
 
-  /**
-   * Connect to a specific device
-   */
-  async connect(deviceAddress: string): Promise<ApiResponse> {
+  async scanAllDevices(): Promise<Device[]> {
+    const response = await fetch(`${this.baseUrl}/devices/scan/all`);
+    if (!response.ok) {
+      throw new Error(await parseError(response, 'Full BLE scan failed'));
+    }
+    return response.json();
+  }
+
+  async connect(deviceAddress: string, deviceName?: string): Promise<ApiResponse> {
     const response = await fetch(`${this.baseUrl}/devices/connect`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ address: deviceAddress })
+      body: JSON.stringify({ address: deviceAddress, name: deviceName }),
     });
-
     if (!response.ok) {
-      throw new Error(`Connection failed: ${response.statusText}`);
+      throw new Error(await parseError(response, 'Connection failed'));
     }
-
     return response.json();
   }
 
-  /**
-   * Disconnect from the current device
-   */
   async disconnect(): Promise<ApiResponse> {
     const response = await fetch(`${this.baseUrl}/devices/disconnect`, {
-      method: 'POST'
+      method: 'POST',
     });
-
     if (!response.ok) {
-      throw new Error(`Disconnection failed: ${response.statusText}`);
+      throw new Error(await parseError(response, 'Disconnection failed'));
     }
-
     return response.json();
   }
 
-  /**
-   * Get current device status
-   */
   async getStatus(): Promise<DeviceStatus> {
     const response = await fetch(`${this.baseUrl}/devices/status`);
     if (!response.ok) {
-      throw new Error(`Get status failed: ${response.statusText}`);
+      throw new Error(await parseError(response, 'Failed to get status'));
     }
     return response.json();
   }
 
-  /**
-   * Send text to the LED panel
-   */
+  async getDeviceInfo(): Promise<DeviceInfo> {
+    const response = await fetch(`${this.baseUrl}/panel/device-info`);
+    if (!response.ok) {
+      throw new Error(await parseError(response, 'Failed to get device info'));
+    }
+    return response.json();
+  }
+
   async sendText(request: TextRequest): Promise<ApiResponse> {
     const response = await fetch(`${this.baseUrl}/panel/text`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(request)
+      body: JSON.stringify(request),
     });
-
     if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.detail || 'Failed to send text');
+      throw new Error(await parseError(response, 'Failed to send text'));
     }
-
     return response.json();
   }
 
-  /**
-   * Upload and send an image or GIF to the panel
-   */
-  async sendImage(file: File): Promise<ApiResponse> {
+  async sendImage(
+    file: File,
+    resizeMethod: ResizeMethod = 'crop',
+    saveSlot: number = 0
+  ): Promise<ApiResponse> {
     const formData = new FormData();
     formData.append('file', file);
+    formData.append('resize_method', resizeMethod);
+    formData.append('save_slot', String(saveSlot));
 
     const response = await fetch(`${this.baseUrl}/panel/image`, {
       method: 'POST',
-      body: formData
+      body: formData,
     });
-
     if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.detail || 'Failed to send image');
+      throw new Error(await parseError(response, 'Failed to send image'));
     }
-
     return response.json();
   }
 
-  /**
-   * Set panel mode (clock, rhythm, DIY)
-   */
+  async sendPixels(
+    pixels: PixelData[],
+    options: PixelUploadOptions = {}
+  ): Promise<ApiResponse> {
+    const response = await fetch(`${this.baseUrl}/panel/pixels`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pixels,
+        mode: options.mode ?? 'png',
+        width: options.width,
+        height: options.height,
+        bg_color: options.bg_color ?? '000000',
+        save_slot: options.save_slot ?? 0,
+      }),
+    });
+    if (!response.ok) {
+      throw new Error(await parseError(response, 'Failed to send pixels'));
+    }
+    return response.json();
+  }
+
+  async sendSinglePixel(pixel: PixelData): Promise<ApiResponse> {
+    const response = await fetch(`${this.baseUrl}/panel/pixel`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(pixel),
+    });
+    if (!response.ok) {
+      throw new Error(await parseError(response, 'Failed to set pixel'));
+    }
+    return response.json();
+  }
+
   async setMode(mode: PanelMode): Promise<ApiResponse> {
     const response = await fetch(`${this.baseUrl}/panel/mode/${mode}`, {
-      method: 'POST'
+      method: 'POST',
     });
-
     if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.detail || `Failed to set ${mode} mode`);
+      throw new Error(await parseError(response, `Failed to set ${mode} mode`));
     }
-
     return response.json();
   }
 
-  /**
-   * Set panel brightness (0-100)
-   */
   async setBrightness(request: BrightnessRequest): Promise<ApiResponse> {
     const response = await fetch(`${this.baseUrl}/panel/brightness`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(request)
+      body: JSON.stringify(request),
     });
-
     if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.detail || 'Failed to set brightness');
+      throw new Error(await parseError(response, 'Failed to set brightness'));
     }
-
     return response.json();
   }
 
-  /**
-   * Set panel orientation (0-3)
-   */
   async setOrientation(request: OrientationRequest): Promise<ApiResponse> {
     const response = await fetch(`${this.baseUrl}/panel/orientation`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(request)
+      body: JSON.stringify(request),
     });
-
     if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.detail || 'Failed to set orientation');
+      throw new Error(await parseError(response, 'Failed to set orientation'));
     }
-
     return response.json();
   }
 
-  /**
-   * Connect to WebSocket for real-time status updates
-   */
+  async setClockMode(settings: ClockSettings): Promise<ApiResponse> {
+    const response = await fetch(`${this.baseUrl}/panel/mode/clock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(settings),
+    });
+    if (!response.ok) {
+      throw new Error(await parseError(response, 'Failed to set clock mode'));
+    }
+    return response.json();
+  }
+
+  async setRhythmMode(settings: RhythmSettings): Promise<ApiResponse> {
+    const response = await fetch(`${this.baseUrl}/panel/mode/rhythm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(settings),
+    });
+    if (!response.ok) {
+      throw new Error(await parseError(response, 'Failed to set rhythm mode'));
+    }
+    return response.json();
+  }
+
+  async setRhythmMode2(settings: RhythmSettings2): Promise<ApiResponse> {
+    const response = await fetch(`${this.baseUrl}/panel/mode/rhythm2`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(settings),
+    });
+    if (!response.ok) {
+      throw new Error(await parseError(response, 'Failed to set rhythm mode v2'));
+    }
+    return response.json();
+  }
+
+  async setPower(request: PowerRequest): Promise<ApiResponse> {
+    const response = await fetch(`${this.baseUrl}/panel/power`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(request),
+    });
+    if (!response.ok) {
+      throw new Error(await parseError(response, 'Failed to set power'));
+    }
+    return response.json();
+  }
+
+  async clearRom(): Promise<ApiResponse> {
+    const response = await fetch(`${this.baseUrl}/panel/clear`, {
+      method: 'POST',
+    });
+    if (!response.ok) {
+      throw new Error(await parseError(response, 'Failed to clear ROM'));
+    }
+    return response.json();
+  }
+
+  async showSlot(slot: number): Promise<ApiResponse> {
+    const response = await fetch(`${this.baseUrl}/panel/slot/show`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slot }),
+    });
+    if (!response.ok) {
+      throw new Error(await parseError(response, 'Failed to show slot'));
+    }
+    return response.json();
+  }
+
+  async deleteSlot(slot: number): Promise<ApiResponse> {
+    const response = await fetch(`${this.baseUrl}/panel/slot/delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slot }),
+    });
+    if (!response.ok) {
+      throw new Error(await parseError(response, 'Failed to delete slot'));
+    }
+    return response.json();
+  }
+
+  async syncTime(): Promise<ApiResponse> {
+    const response = await fetch(`${this.baseUrl}/panel/time/sync`, {
+      method: 'POST',
+    });
+    if (!response.ok) {
+      throw new Error(await parseError(response, 'Failed to sync time'));
+    }
+    return response.json();
+  }
+
   connectWebSocket(onMessage: (message: WebSocketMessage) => void): void {
     this.statusCallbacks.push(onMessage);
-
     if (this.ws?.readyState === WebSocket.OPEN) {
       return;
     }
 
     const wsUrl = this.baseUrl.replace('http', 'ws') + '/ws';
-
     try {
       this.ws = new WebSocket(wsUrl);
-
       this.ws.onopen = () => {
-        console.log('WebSocket connected');
         if (this.wsReconnectTimer) {
           clearTimeout(this.wsReconnectTimer);
           this.wsReconnectTimer = null;
         }
       };
-
       this.ws.onmessage = (event) => {
         try {
           const message: WebSocketMessage = JSON.parse(event.data);
-          this.statusCallbacks.forEach(callback => callback(message));
+          this.statusCallbacks.forEach((callback) => callback(message));
         } catch (error) {
           console.error('Failed to parse WebSocket message:', error);
         }
       };
-
-      this.ws.onerror = (error) => {
-        console.error('WebSocket error:', error);
-      };
-
       this.ws.onclose = () => {
-        console.log('WebSocket disconnected');
-        // Try to reconnect after 3 seconds
         this.wsReconnectTimer = setTimeout(() => {
           this.connectWebSocket(onMessage);
         }, 3000) as unknown as number;
@@ -236,113 +329,18 @@ class LEDPanelAPI {
     }
   }
 
-  /**
-   * Disconnect WebSocket
-   */
   disconnectWebSocket(): void {
     if (this.wsReconnectTimer) {
       clearTimeout(this.wsReconnectTimer);
       this.wsReconnectTimer = null;
     }
-
     if (this.ws) {
       this.ws.close();
       this.ws = null;
     }
-
     this.statusCallbacks = [];
   }
 
-  /**
-   * Get device information (dimensions, type, etc.)
-   */
-  async getDeviceInfo(): Promise<DeviceInfo> {
-    const response = await fetch(`${this.baseUrl}/panel/device-info`);
-    if (!response.ok) {
-      throw new Error('Failed to get device info');
-    }
-    return response.json();
-  }
-
-  /**
-   * Send pixel art (multiple pixels at once)
-   */
-  async sendPixels(pixels: PixelData[]): Promise<ApiResponse> {
-    const response = await fetch(`${this.baseUrl}/panel/pixels`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pixels })
-    });
-    if (!response.ok) {
-      throw new Error('Failed to send pixels');
-    }
-    return response.json();
-  }
-
-  /**
-   * Set clock mode with style options
-   */
-  async setClockMode(settings: ClockSettings): Promise<ApiResponse> {
-    const response = await fetch(`${this.baseUrl}/panel/mode/clock`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(settings)
-    });
-    if (!response.ok) {
-      throw new Error('Failed to set clock mode');
-    }
-    return response.json();
-  }
-
-  /**
-   * Set rhythm/beat mode v1 (11 level controls)
-   */
-  async setRhythmMode(settings: RhythmSettings): Promise<ApiResponse> {
-    const response = await fetch(`${this.baseUrl}/panel/mode/rhythm`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(settings)
-    });
-    if (!response.ok) {
-      throw new Error('Failed to set rhythm mode');
-    }
-    return response.json();
-  }
-
-  /**
-   * Set rhythm/beat mode v2 (alternative version)
-   */
-  async setRhythmMode2(settings: RhythmSettings2): Promise<ApiResponse> {
-    const response = await fetch(`${this.baseUrl}/panel/mode/rhythm2`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(settings)
-    });
-    if (!response.ok) {
-      throw new Error('Failed to set rhythm mode 2');
-    }
-    return response.json();
-  }
-
-  /**
-   * Set power (on/off)
-   */
-  async setPower(request: PowerRequest): Promise<ApiResponse> {
-    const response = await fetch(`${this.baseUrl}/panel/power`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(request)
-    });
-    if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.detail || 'Failed to set power');
-    }
-    return response.json();
-  }
-
-  /**
-   * Remove a status callback
-   */
   removeStatusCallback(callback: (message: WebSocketMessage) => void): void {
     const index = this.statusCallbacks.indexOf(callback);
     if (index > -1) {
@@ -351,8 +349,5 @@ class LEDPanelAPI {
   }
 }
 
-// Export a singleton instance
 export const api = new LEDPanelAPI();
-
-// Export the class for creating custom instances if needed
 export { LEDPanelAPI };

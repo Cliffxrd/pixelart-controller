@@ -1,171 +1,51 @@
-# PixelArt Controller
+# PixelArt Controller (Windows + Local-Only Android)
 
-Desktop application for controlling iPixel Color LED panels.
+Control iPixel Color BLE RGB LED matrix panels — including OEM **64×16** flexible panels such as **`LED_64*16_4012_R`** (`TR2304m183-13`, **MCU 14.19 / BT 1.94**, GATT service `0x00FA`) — **100% offline** with bundled fonts, emojis, and pixel-art presets.
 
-## About
+## Releases
 
-This application provides an alternative way to control the [iPixel Color LED panel from Action](https://www.action.com/fr-fr/p/3217439/panneau-pixel-led/) without using the official app.
+Download pre-built binaries from the [GitHub Releases](https://github.com/Cliffxrd/pixelart-controller/releases) page:
+- **Windows**: `.msi` installer, `-setup.exe` installer, or portable `.zip` (`pixelart-controller.exe` + `resources/backend.exe`).
+- **Android (Local-Only, Android 12+ / API 31+)**: `PixelArtController-v0.3.0-android-release.apk` (signed, sideloadable, **zero `INTERNET`**, **zero `LOCATION`/`GPS`** permissions).
 
-### Why this app?
+## What's Included
 
-The [official iPixel Color app](https://apps.apple.com/us/app/ipixel-color/id1562961996) has several limitations:
-- **Age restriction**: Requires users to be 18+ years old
-- **Privacy concerns**: Requests location/geolocation access
-- **Platform limitations**: Mobile-only (iOS/Android)
+### 1. Windows / Desktop App (Tauri v2 + React + Python FastAPI / `pypixelcolor 0.5.0`)
+- Discovers `000000fa-0000-1000-8000-00805f9b34fb` and `LED_*` panels (including `LED_64*16_4012_R`), plus legacy `0xFFF0` panels, full BLE scan, and manual MAC connect.
+- Reads and displays matrix size (`64×16`), **MCU firmware (`14.19`)**, and **BT firmware (`1.94`)**.
+- Local offscreen rendering (bundled GNU Unifont + 64 Twemoji PNGs) producing crisp `0x02 0x00` PNGs and autonomous looping `0x03 0x00` scrolling GIFs.
+- Native hardware text (`0x00 0x01`), image/GIF upload (`crop` / `fit`, live or save slots `1–10`), responsive 64×16 pixel editor (click-drag, draw/erase/fill, undo, 8 built-in offline presets, localStorage saves, fast PNG vs DIY upload).
+- Debounced brightness (`0–100%`, `0` powers off cleanly), orientation (`0°/90°/180°/270°`), power ON/OFF, time sync, slot recall/delete, ROM clear, Clock mode (`0–8`), and Rhythm v1/v2 modes (fire-and-forget).
 
-PixelArt Controller solves these issues by:
-- No age restrictions
-- No location tracking or unnecessary permissions
-- Cross-platform desktop support (macOS, Windows, Linux)
-- Bundled backend for easy installation
-- Open source and privacy-focused
+### 2. Local-Only Android App (`android-app/`, Kotlin + Jetpack Compose + Material 3)
+- **Strict privacy**: Requests only `BLUETOOTH_SCAN` (`usesPermissionFlags="neverForLocation"`) and `BLUETOOTH_CONNECT`.
+- **Direct BLE GATT engine**: Service discovery -> `requestMtu(512)` -> mandatory `0x2902` CCCD enablement on `0xFA03` -> `0x8001` & `0x8005` handshake -> serialized Mutex queue chunking writes to `0xFA02` and awaiting `0xFA03` ACKs.
+- **Offline renderer & pure-Kotlin GIF89a codec**: No cloud, no font engine reliance, no external image libraries.
+- Live BLE hex debug log inside the Connect tab.
 
-## Features
+## Building From Source
 
-- Cross-platform (macOS, Windows, Linux)
-- Bundled backend (no separate installation required)
-- BLE device control via pypixelcolor
-- Text, images, pixel art, and animations
-- Clock and special modes
-- Real-time WebSocket updates
-
-## Installation
-
-Download the latest release for your platform from [Releases](https://github.com/VincentGourbin/pixelart-controller/releases):
-
-- **macOS**: Download the `.dmg` file
-- **Windows**: Download the `.exe` or `.msi` installer
-- **Linux**: Download the `.deb` or `.AppImage` file
-
-The application includes a bundled Python backend that starts automatically.
-
-## Development
-
-### Prerequisites
-
-- **Node.js** 18+ and npm
-- **Rust** (installed via [rustup](https://rustup.rs/))
-- **Python** 3.11+
-
-### Setup
-
+### 1. Bundle Offline Assets (Once-off)
 ```bash
-npm install
-cd python-backend && python3 -m venv venv && source venv/bin/activate && pip install -r requirements.txt
+python3 scripts/bundle_offline_cache.py
 ```
 
-### Run
-
-**Terminal 1** - Backend:
+### 2. Python Backend & Desktop Frontend
 ```bash
-cd python-backend && source venv/bin/activate && python src/main.py
+python3 -m venv python-backend/venv
+python-backend/venv/bin/pip install -r python-backend/requirements.txt
+python-backend/venv/bin/pytest python-backend/tests -v
+python-backend/venv/bin/python python-backend/build.py
+
+npm ci
+npm run build
 ```
 
-**Terminal 2** - Frontend:
+### 3. Android App
 ```bash
-npm run tauri dev
+cd android-app
+./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease
 ```
-
-### Build
-
-Build the complete distributable application:
-
-```bash
-npm run build:all
-```
-
-This will:
-1. Bundle the Python backend with PyInstaller
-2. Build the Tauri application with the bundled backend
-3. Create platform-specific installers in `src-tauri/target/release/bundle/`
-
-## Architecture
-
-- **Frontend**: Tauri v2 + React 19 + TypeScript
-- **Backend**: Python FastAPI + pypixelcolor + bleak (BLE)
-- **Packaging**: PyInstaller (backend) + Tauri bundler
-
-### Project Structure
-
-```
-pixelart-controller/
-├── src/                      # React frontend
-├── src-tauri/               # Rust Tauri application
-│   ├── resources/           # Bundled backend executable (auto-generated)
-│   └── src/lib.rs           # Backend process manager
-├── python-backend/          # Python FastAPI backend
-│   ├── build.py             # PyInstaller build script
-│   └── src/main.py          # Backend server
-└── package.json             # Build scripts
-```
-
-## API Endpoints
-
-### Health Check
-- `GET /` - Backend health check
-
-### Devices
-- `GET /devices/scan` - Scan for BLE devices
-- `POST /devices/connect` - Connect to device
-- `POST /devices/disconnect` - Disconnect
-- `GET /devices/status` - Connection status
-
-### Panel Control
-- `POST /panel/text` - Send text with animations
-- `POST /panel/image` - Send image or GIF
-- `POST /panel/mode/clock` - Clock mode
-- `POST /panel/mode/rhythm` - Rhythm mode
-- `POST /panel/mode/diy` - DIY mode
-- `POST /panel/brightness` - Set brightness (0-100)
-- `POST /panel/orientation` - Set orientation (0-3)
-
-### WebSocket
-- `WS /ws` - Real-time updates
-
-## Troubleshooting
-
-### Backend doesn't start
-- Check `src-tauri/resources/backend` exists
-- Rebuild: `npm run build:backend`
-- Test directly: `./src-tauri/resources/backend`
-
-### Port 8000 already in use
-```bash
-lsof -ti:8000 | xargs kill -9
-```
-
-### PyInstaller fails
-```bash
-pip install --upgrade pip pyinstaller
-rm -rf python-backend/{build,dist}
-```
-
-### Tauri build fails
-```bash
-rustup update
-cd src-tauri && cargo clean
-```
-
-## Platform-Specific Notes
-
-### macOS
-- Bluetooth permissions required (prompted automatically)
-- "Unidentified developer" warning: Right-click → Open
-
-### Windows
-- Windows 10 build 16299+ required
-- SmartScreen warning: "More info" → "Run anyway"
-
-### Linux
-- BlueZ 5.55+ required
-- Add user to bluetooth group: `sudo usermod -a -G bluetooth $USER`
 
 ## License
-
-MIT - see [LICENSE](LICENSE) file
-
-## Credits
-
-- [pypixelcolor](https://github.com/lucagoc/pypixelcolor) - iPixel Color control library
-- [Tauri](https://tauri.app/) - Desktop framework
-- [FastAPI](https://fastapi.tiangolo.com/) - Python web framework
+MIT (see [LICENSE](LICENSE)). GNU Unifont is bundled under its own license fetched by `scripts/bundle_offline_cache.py`.

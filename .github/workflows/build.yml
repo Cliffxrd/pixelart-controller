@@ -298,7 +298,14 @@ jobs:
           - Windows console window suppression (\`CREATE_NO_WINDOW\`) and clean backend shutdown lifecycle
           EOF
 
-          gh release create "$TAG" release-assets/* \
-            --title "PixelArt Controller ${TAG} (Windows + Local-Only Android)" \
-            --notes-file release-notes.md \
-            --clobber
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+            gh release edit "$TAG" \
+              --title "PixelArt Controller ${TAG} (Windows + Local-Only Android)" \
+              --notes-file release-notes.md \
+              --draft=false
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "PixelArt Controller ${TAG} (Windows + Local-Only Android)" \
+              --notes-file release-notes.md
+          fi
